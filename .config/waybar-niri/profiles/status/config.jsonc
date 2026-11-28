@@ -69,12 +69,16 @@
     "tooltip-format": "<b>{desc}</b>\nOutput  {volume}%\nInput  {source_volume}%",
     "scroll-step": 5,
     "format": "{icon} {volume}%",
-    "format-muted": "󰖁",
+    "format-muted": "{icon}",
     "format-icons": {
       "default": ["󰕿", "󰖀", "󰕾"],
-      "headphones": "󰋋",
+      "default-muted": "󰖁",
+      "headphone": "󰋋",
+      "headphone-muted": "󰋐",
       "headset": "󰋎",
-      "hands-free": "󰋎"
+      "headset-muted": "󰋏",
+      "hands-free": "󰋎",
+      "hands-free-muted": "󰋏"
     },
     "on-click": "pactl set-sink-mute @DEFAULT_SINK@ toggle"
   },
