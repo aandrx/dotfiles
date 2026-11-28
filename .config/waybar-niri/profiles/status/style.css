@@ -49,6 +49,13 @@ window#waybar {
   min-width: 16px;              /* pin geometry: GTK theme .text-button min-width otherwise leaks in */
 }
 
+/* waybar 0.16 packs the workspace label at the start of the button, so the
+ * button min-width leaves the digit flush left and the focused underline sits
+ * right of it. Giving the label the same width centres the text again. */
+#workspaces button label {
+  min-width: 16px;
+}
+
 /* active workspace: underline only */
 #workspaces button.focused {
   background: transparent;
