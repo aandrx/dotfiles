@@ -50,7 +50,10 @@ OPENCODE_DB = Path.home() / ".local" / "share" / "opencode" / "opencode.db"
 
 CACHE_TTL = 55          # seconds before a fresh HTTP request
 STALE_TTL = 900         # seconds to keep showing the last good response on network failure
+BACKOFF_TTL = 300       # seconds to wait after a 429 before retrying
 HTTP_TIMEOUT = 5        # seconds
+LAST_NAME = "waybar-opencode-go.last"
+RETRY_NAME = "waybar-opencode-go.retry"
 SUMMARY_URL = "https://opencode.ai/console/api/usage/models?range=30d&pageSize=100"
 SUMMARY_TTL = 300        # seconds between console cost/requests/tokens fetches
 SUMMARY_STALE_TTL = 3600 # seconds to keep showing a stale summary on failure
@@ -328,6 +331,10 @@ def write_epoch(name: str, value: float) -> None:
     write_atomic(cache_dir() / name, str(value))
 
 
+def set_last(value: str) -> None:
+    write_atomic(cache_dir() / LAST_NAME, value)
+
+
 def clear_epoch(name: str) -> None:
     try:
         (cache_dir() / name).unlink()
@@ -425,6 +432,10 @@ def fmt_reset(reset: float, now: float) -> str:
     return f"resets in {fmt_duration(reset - now)}"
 
 
+def reset_passed(windows: dict, now: float) -> bool:
+    return any(w["resets_at"] <= now for w in windows.values())
+
+
 def bar(percent: float) -> str:
     filled = int(round(max(0.0, min(100.0, percent)) / 10))
     if percent > 0 and filled == 0:
@@ -471,6 +482,15 @@ def class_for(windows: dict, now: float, stale: bool) -> str:
 
 def view() -> str:
     return read_text(cache_dir() / "waybar-opencode-go.view") or "compact"
+
+
+def footer() -> str:
+    action = "collapse" if view() == "expanded" else "expand"
+    return f"<tt>LC {action} - RC refresh - MC console</tt>"
+
+
+def retry_footer() -> str:
+    return "<tt>LC retry - RC refresh - MC console</tt>"
 
 
 def render(
@@ -542,8 +562,9 @@ def render(
     if error:
         lines.append(f"<tt>{html.escape(error)}</tt>")
 
-    lines.append("<tt>LC expand - RC refresh - MC console</tt>")
+    lines.append(retry_footer() if stale else footer())
 
+    set_last("stale" if stale else "ok")
     return {
         "text": text,
         "alt": text,
@@ -553,6 +574,7 @@ def render(
 
 
 def unavailable(message: str) -> dict:
+    set_last("na")
     return {
         "text": "OCG N/A",
         "alt": "OCG N/A",
@@ -561,12 +583,14 @@ def unavailable(message: str) -> dict:
             "<b>OpenCode Go</b> - unavailable\n"
             f"<tt>{html.escape(message)}</tt>\n"
             "<tt>Set OPENCODE_GO_KEY or create "
-            "~/.config/waybar-niri/opencode-go.key</tt>"
+            "~/.config/waybar-niri/opencode-go.key</tt>\n"
+            f"{retry_footer()}"
         ),
     }
 
 
 def auth_required(message: str) -> dict:
+    set_last("na")
     return {
         "text": "OCG auth",
         "alt": "OCG auth",
@@ -574,7 +598,8 @@ def auth_required(message: str) -> dict:
         "tooltip": (
             "<b>OpenCode Go</b> - authentication failed\n"
             f"<tt>{html.escape(message)}</tt>\n"
-            "<tt>Update OPENCODE_GO_KEY or the key file, then right click to retry.</tt>"
+            "<tt>Update OPENCODE_GO_KEY or the key file, then retry.</tt>\n"
+            f"{retry_footer()}"
         ),
     }
 
@@ -646,7 +671,12 @@ def main() -> int:
     key, source = find_key(now)
     summary = get_summary(key, now)
 
-    if cache_valid and now - cache["fetched_at"] < CACHE_TTL and not os.environ.get("OPENCODE_GO_NO_CACHE"):
+    if (
+        cache_valid
+        and now - cache["fetched_at"] < CACHE_TTL
+        and not os.environ.get("OPENCODE_GO_NO_CACHE")
+        and not reset_passed(cache["windows"], now)
+    ):
         print(json.dumps(
             render(
                 cache["windows"],
@@ -665,6 +695,26 @@ def main() -> int:
         return 0
 
     debug(f"key source: {source}")
+
+    retry_at = read_epoch(RETRY_NAME)
+    if retry_at is not None and now - retry_at < BACKOFF_TTL:
+        message = "Rate limited; backing off before retrying"
+        if cache_valid and now - cache["last_success"] <= STALE_TTL:
+            print(json.dumps(
+                render(
+                    cache["windows"],
+                    now,
+                    stale=True,
+                    error=message,
+                    last_success=cache["last_success"],
+                    summary=summary,
+                ),
+                ensure_ascii=False,
+            ))
+            return 0
+        print(json.dumps(unavailable(message)))
+        return 0
+
     try:
         normalized = fetch_usage(key)
     except urllib.error.HTTPError as exc:
@@ -676,6 +726,8 @@ def main() -> int:
         if exc.code in (403, 404):
             print(json.dumps(unavailable(message)))
             return 0
+        if exc.code == 429:
+            write_epoch(RETRY_NAME, now)
         if cache_valid and now - cache["last_success"] <= STALE_TTL:
             print(json.dumps(
                 render(
@@ -710,6 +762,7 @@ def main() -> int:
         print(json.dumps(unavailable(message)))
         return 0
 
+    clear_epoch(RETRY_NAME)
     write_atomic(cache_path, json.dumps({
         "fetched_at": now,
         "last_success": now,

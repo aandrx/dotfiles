@@ -5,9 +5,9 @@ Reads Mistral's billing endpoint with the Mistral API key stored by pi:
 
     GET https://api.mistral.ai/v1/billing/budget
 
-The response contains `vibe_budget` and `api_budget` with a usage percentage,
-initial budget, currency and reset timestamp. This avoids the browser session
-entirely; the admin subscription page is no longer used.
+The response contains a `vibe_budget` with a usage percentage, initial budget,
+currency and reset timestamp. Only the Vibe budget is shown; the separate API
+budget is intentionally ignored. The admin subscription page is not used.
 
 Self-contained add-on. To uninstall:
   1. delete this file, mistral-quota-click.sh, mistral-quota.css
@@ -138,24 +138,9 @@ def normalize(payload) -> dict | None:
     if not isinstance(payload, dict):
         return None
     vibe = normalize_entry(payload.get("vibe_budget"))
-    api = normalize_entry(payload.get("api_budget"))
-    api_raw = payload.get("api_budget")
-    api_unprovisioned = (
-        isinstance(api_raw, dict)
-        and isinstance(api_raw.get("initial_budget"), (int, float))
-        and not isinstance(api_raw.get("initial_budget"), bool)
-        and api_raw.get("initial_budget") <= 0
-    )
-    if vibe is None and api is None:
+    if vibe is None:
         return None
-    result = {}
-    if vibe is not None:
-        result["vibe"] = vibe
-    if api is not None:
-        result["api"] = api
-    if api_unprovisioned:
-        result["api_unprovisioned"] = True
-    return result
+    return {"vibe": vibe}
 
 
 def fetch_budget(key: str) -> dict:
@@ -184,20 +169,15 @@ def load_cache(now: float) -> dict | None:
         return None
     if now - at > STALE_TTL:
         return None
-    for name in ("vibe", "api"):
-        entry = data.get(name)
-        if entry is None:
-            continue
-        if not isinstance(entry, dict):
+    entry = data.get("vibe")
+    if not isinstance(entry, dict):
+        return None
+    for field in ("percent", "total", "used"):
+        value = entry.get(field)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
             return None
-        for field in ("percent", "total", "used"):
-            value = entry.get(field)
-            if isinstance(value, bool) or not isinstance(value, (int, float)):
-                return None
-        reset = entry.get("reset")
-        if reset is not None and (isinstance(reset, bool) or not isinstance(reset, (int, float))):
-            return None
-    if not data.get("vibe") and not data.get("api"):
+    reset = entry.get("reset")
+    if reset is not None and (isinstance(reset, bool) or not isinstance(reset, (int, float))):
         return None
     return data
 
@@ -274,13 +254,14 @@ def reset_text(entry: dict, now: float) -> str:
 
 
 def state_class(data: dict) -> str:
-    entries = [e for e in (data.get("vibe"), data.get("api")) if e]
-    if any(e["percent"] >= 100 for e in entries):
+    vibe = data.get("vibe")
+    if not vibe:
+        return "unavailable"
+    if vibe["percent"] >= 100:
         return "max"
-    worst = max(e["percent"] for e in entries)
-    if worst >= 90:
+    if vibe["percent"] >= 90:
         return "crit"
-    if worst >= 75:
+    if vibe["percent"] >= 75:
         return "warn"
     return "ok"
 
@@ -293,51 +274,33 @@ def render(
     error: str | None = None,
 ) -> dict:
     vibe = data.get("vibe")
-    api = data.get("api")
-    primary_key = "vibe" if vibe else "api"
-    primary = data[primary_key]
+    if not vibe:
+        return unavailable("Vibe budget missing from the billing response")
 
-    if view() == "expanded":
-        parts = []
-        if vibe:
-            parts.append(f"V {percent_text(vibe)}")
-        if api:
-            parts.append(f"A {percent_text(api)}")
-        text = "MIS " + "  ".join(parts)
-    else:
-        text = f"MIS {'V' if vibe else 'A'} {percent_text(primary)}"
+    text = f"MIS V {percent_text(vibe)}"
     if stale:
         text = text.replace("MIS ", "MIS ~ ", 1)
 
-    if primary["percent"] >= 100:
+    if vibe["percent"] >= 100:
         state = "rate limited"
     else:
-        state = f"{percent_text(primary)} {'Vibe' if vibe else 'API'} used"
+        state = f"{percent_text(vibe)} Vibe used"
 
     lines = [f"<b>Mistral Education</b> - {state}"]
-    for label, entry in (("Vibe", vibe), ("API", api)):
-        if not entry:
-            continue
-        amount = f"{money(entry['used'])} / {money(entry['total'])}"
-        used = "MAX" if entry["percent"] >= 100 else f"{percent_text(entry)} used"
-        lines.append(
-            "<tt>{label:<5} {bar}  {used:<9}  {amount:<15} {reset}</tt>".format(
-                label=label,
-                bar=bar(entry["percent"]),
-                used=used,
-                amount=amount,
-                reset=reset_text(entry, now),
-            )
+    amount = f"{money(vibe['used'])} / {money(vibe['total'])}"
+    used = "MAX" if vibe["percent"] >= 100 else f"{percent_text(vibe)} used"
+    lines.append(
+        "<tt>{label:<5} {bar}  {used:<9}  {amount:<15} {reset}</tt>".format(
+            label="Vibe",
+            bar=bar(vibe["percent"]),
+            used=used,
+            amount=amount,
+            reset=reset_text(vibe, now),
         )
-    if data.get("api_unprovisioned"):
-        lines.append("<tt>API budget not provisioned on this account</tt>")
+    )
 
     lines.append("")
-    caps = ["Vibe $150"] if vibe else []
-    if api:
-        caps.append(f"API ${api['total']:g}")
-    if caps:
-        lines.append("<tt>Caps: " + ", ".join(caps) + " per calendar month</tt>")
+    lines.append(f"<tt>Caps: Vibe ${vibe['total']:g} per calendar month</tt>")
     if stale:
         lines.append("<tt>Last good data shown - refresh failed</tt>")
     if error:

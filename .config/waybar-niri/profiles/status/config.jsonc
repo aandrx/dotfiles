@@ -192,7 +192,7 @@
     "return-type": "json",
     "format": "{text}",
     "on-click": "\"$HOME/.config/waybar-niri/opencode-go-click.sh\"",
-    "on-click-right": "rm -f \"$HOME/.cache/waybar-opencode-go.data\" \"$HOME/.cache/waybar-opencode-go.summary\" \"$HOME/.cache/waybar-opencode-go.summary.retry\" && pkill -RTMIN+9 waybar",
+    "on-click-right": "rm -f \"$HOME/.cache/waybar-opencode-go.data\" \"$HOME/.cache/waybar-opencode-go.summary\" \"$HOME/.cache/waybar-opencode-go.summary.retry\" \"$HOME/.cache/waybar-opencode-go.retry\" && pkill -RTMIN+9 waybar",
     "on-click-middle": "xdg-open https://opencode.ai/console",
     "signal": 9,
     "tooltip": true
