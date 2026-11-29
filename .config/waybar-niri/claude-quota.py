@@ -48,6 +48,7 @@ AUTH_REFRESH_TIMEOUT = 20
 AUTH_RETRY_TTL = 300
 CACHE_NAME = "waybar-claude-quota.data"
 VIEW_NAME = "waybar-claude-quota.view"
+LAST_NAME = "waybar-claude-quota.last"
 RETRY_NAME = "waybar-claude-quota.retry"
 AUTH_RETRY_NAME = "waybar-claude-quota.auth-retry"
 
@@ -270,6 +271,10 @@ def write_epoch(name: str, value: float) -> None:
     write_atomic(cache_dir() / name, str(value))
 
 
+def set_last(value: str) -> None:
+    write_atomic(cache_dir() / LAST_NAME, value)
+
+
 def clear_epoch(name: str) -> None:
     try:
         (cache_dir() / name).unlink()
@@ -328,6 +333,42 @@ def refresh_auth() -> bool:
 
 def view() -> str:
     return read_text(cache_dir() / VIEW_NAME) or "compact"
+
+
+def footer() -> str:
+    action = "collapse" if view() == "expanded" else "expand"
+    return f"<tt>LC {action} - RC refresh - MC console</tt>"
+
+
+def retry_footer() -> str:
+    return "<tt>LC retry - RC refresh - MC console</tt>"
+
+
+def reset_passed(data: dict, now: float) -> bool:
+    for key in ("session", "weekly", "fable"):
+        entry = data.get(key)
+        if not isinstance(entry, dict):
+            continue
+        reset = entry.get("reset")
+        if isinstance(reset, (int, float)) and not isinstance(reset, bool) and reset <= now:
+            return True
+    return False
+
+
+def effective_data(data: dict, now: float) -> dict:
+    """Treat a window whose reset has passed as freshly reset."""
+    result = dict(data)
+    for key in ("session", "weekly", "fable"):
+        entry = data.get(key)
+        if not isinstance(entry, dict):
+            continue
+        entry = dict(entry)
+        reset = entry.get("reset")
+        if isinstance(reset, (int, float)) and not isinstance(reset, bool) and reset <= now:
+            entry["percent"] = 0.0
+            entry["severity"] = "normal"
+        result[key] = entry
+    return result
 
 
 def percent_text(entry: dict) -> str:
@@ -392,6 +433,7 @@ def render(
     stale: bool = False,
     error: str | None = None,
 ) -> dict:
+    data = effective_data(data, now)
     session = data.get("session")
     weekly = data.get("weekly")
     fable = data.get("fable")
@@ -443,8 +485,9 @@ def render(
         lines.append("<tt>Last good data shown - refresh failed</tt>")
     if error:
         lines.append(f"<tt>{html.escape(error)}</tt>")
-    lines.append("<tt>LC expand - RC refresh - MC console</tt>")
+    lines.append(retry_footer() if stale else footer())
 
+    set_last("stale" if stale else "ok")
     return {
         "text": text,
         "alt": text,
@@ -455,11 +498,12 @@ def render(
 
 def unavailable(message: str, *, auth: bool = False) -> dict:
     label = "CC auth" if auth else "CC N/A"
+    set_last("na")
     return {
         "text": label,
         "alt": label,
         "class": "unavailable",
-        "tooltip": f"<b>Claude</b> - unavailable\n<tt>{html.escape(message)}</tt>",
+        "tooltip": f"<b>Claude</b> - unavailable\n<tt>{html.escape(message)}</tt>\n{retry_footer()}",
     }
 
 
@@ -482,6 +526,7 @@ def main() -> int:
 
     token = load_token(now)
     cache = load_cache(now)
+    cache_reset = cache is not None and reset_passed(cache, now)
     if not token:
         retry_at = read_epoch(AUTH_RETRY_NAME)
         if retry_at is None or now - retry_at >= AUTH_RETRY_TTL:
@@ -501,7 +546,7 @@ def main() -> int:
     else:
         clear_epoch(AUTH_RETRY_NAME)
 
-    if cache is not None and now - cache["at"] < CACHE_TTL:
+    if cache is not None and now - cache["at"] < CACHE_TTL and not cache_reset:
         print(json.dumps(render(cache, now), ensure_ascii=False))
         return 0
 
