@@ -2,12 +2,14 @@
 set -u
 # Click behavior for the Codex quota module.
 #
-# Left/right click:
+# Left click:
 # - last poll failed (N/A showing): just refresh, keep the compact view
 # - quota showing: toggle compact/expanded view (rendered from cache)
 #
-# Middle click:
+# Right click (refresh mode):
 # - force a fresh quota request, keeping the current view
+#
+# Middle click is handled in config.jsonc and opens the Codex usage page.
 dir="${XDG_CACHE_HOME:-$HOME/.cache}"
 last="$dir/waybar-codex-quota.last"
 view="$dir/waybar-codex-quota.view"

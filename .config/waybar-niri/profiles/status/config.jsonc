@@ -160,8 +160,8 @@
     "return-type": "json",
     "format": "CX {text}",
     "on-click": "\"$HOME/.config/waybar-niri/codex-quota-click.sh\"",
-    "on-click-right": "\"$HOME/.config/waybar-niri/codex-quota-click.sh\"",
-    "on-click-middle": "\"$HOME/.config/waybar-niri/codex-quota-click.sh\" refresh",
+    "on-click-right": "\"$HOME/.config/waybar-niri/codex-quota-click.sh\" refresh",
+    "on-click-middle": "xdg-open https://chatgpt.com/settings/usage",
     "signal": 8,
     "tooltip": true
   },

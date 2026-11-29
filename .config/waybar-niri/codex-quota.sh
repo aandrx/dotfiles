@@ -86,7 +86,7 @@ def render_quota(details):
         text = f"W {week:g}%"
     else:
         text = f"5h {five:g}%"
-    emit({"text":text, "alt":f"5h {five:g}%  W {week:g}%", "class":state, "tooltip":f"Codex quota remaining (rolling limits)\n5-hour limit: {five:g}% remaining, resets in {fmt_countdown(details[0][2])}\nWeekly limit: {week:g}% remaining, resets in {fmt_countdown(details[1][2])}"})
+    emit({"text":text, "alt":f"5h {five:g}%  W {week:g}%", "class":state, "tooltip":f"Codex quota remaining (rolling limits)\n5-hour limit: {five:g}% remaining, resets in {fmt_countdown(details[0][2])}\nWeekly limit: {week:g}% remaining, resets in {fmt_countdown(details[1][2])}\nLC expand - RC refresh - MC console"})
 
 proc = None
 buffer = b""
