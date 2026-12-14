@@ -45,7 +45,7 @@ STALE_TTL = 3600
 BACKOFF_TTL = 300
 HTTP_TIMEOUT = 5
 AUTH_REFRESH_TIMEOUT = 20
-AUTH_RETRY_TTL = 300
+AUTH_RETRY_TTL = 60
 CACHE_NAME = "waybar-claude-quota.data"
 VIEW_NAME = "waybar-claude-quota.view"
 LAST_NAME = "waybar-claude-quota.last"
@@ -282,7 +282,7 @@ def clear_epoch(name: str) -> None:
         pass
 
 
-def refresh_auth() -> bool:
+def refresh_auth() -> str | None:
     binary = os.environ.get("PI_BIN") or shutil.which("pi")
     if not binary:
         for fallback in (Path.home() / "bin" / "pi", Path.home() / ".local" / "bin" / "pi"):
@@ -291,7 +291,8 @@ def refresh_auth() -> bool:
                 break
     if not binary:
         debug("pi binary not found for auth refresh")
-        return False
+        return None
+    proc = None
     try:
         proc = subprocess.Popen(
             [
@@ -304,31 +305,40 @@ def refresh_auth() -> bool:
                 "1h",
             ],
             stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             start_new_session=True,
         )
         try:
-            proc.wait(timeout=AUTH_REFRESH_TIMEOUT)
+            stdout, _ = proc.communicate(timeout=AUTH_REFRESH_TIMEOUT)
         except subprocess.TimeoutExpired:
             try:
                 os.killpg(proc.pid, signal.SIGTERM)
             except ProcessLookupError:
                 pass
             try:
-                proc.wait(timeout=2)
+                proc.communicate(timeout=2)
             except subprocess.TimeoutExpired:
                 try:
                     os.killpg(proc.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
-                proc.wait()
+                proc.communicate()
             debug("auth refresh timed out")
-            return False
-        return proc.returncode == 0
+            return None
+        if proc.returncode != 0:
+            return None
+        token = stdout.decode("utf-8", "replace").strip()
+        return token or None
     except Exception as exc:
         debug(f"auth refresh failed: {exc}")
-        return False
+        return None
+    finally:
+        if proc is not None and proc.poll() is None:
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
 
 
 def view() -> str:
@@ -531,8 +541,7 @@ def main() -> int:
         retry_at = read_epoch(AUTH_RETRY_NAME)
         if retry_at is None or now - retry_at >= AUTH_RETRY_TTL:
             debug("refreshing Anthropic auth")
-            refresh_auth()
-            token = load_token(now)
+            token = refresh_auth() or load_token(now)
             if token:
                 clear_epoch(AUTH_RETRY_NAME)
             else:
@@ -563,35 +572,51 @@ def main() -> int:
             )))
         return 0
 
-    try:
-        data = fetch_usage(token)
-    except urllib.error.HTTPError as exc:
-        if exc.code in (401, 403):
-            print(json.dumps(unavailable(
-                f"HTTP {exc.code}: Anthropic OAuth token rejected. Reconnect Anthropic in pi.",
-                auth=True,
-            )))
+    auth_retry_done = False
+    while True:
+        try:
+            data = fetch_usage(token)
+            break
+        except urllib.error.HTTPError as exc:
+            if (
+                exc.code in (401, 403)
+                and not auth_retry_done
+                and not os.environ.get("ANTHROPIC_OAUTH_TOKEN")
+            ):
+                auth_retry_done = True
+                debug("refreshing Anthropic auth after rejection")
+                refreshed = refresh_auth() or load_token(now)
+                if refreshed and refreshed != token:
+                    token = refreshed
+                    clear_epoch(AUTH_RETRY_NAME)
+                    continue
+            if exc.code in (401, 403):
+                print(json.dumps(unavailable(
+                    f"HTTP {exc.code}: Anthropic OAuth token rejected. Reconnect Anthropic in pi.",
+                    auth=True,
+                )))
+                return 0
+            if exc.code == 429:
+                write_epoch(RETRY_NAME, now)
+                message = "HTTP 429: Anthropic usage endpoint rate limited; backing off"
+            else:
+                message = f"HTTP {exc.code} from Anthropic usage endpoint"
+            if cache is not None and now - cache["at"] <= STALE_TTL:
+                print(json.dumps(render(cache, now, stale=True, error=message), ensure_ascii=False))
+                return 0
+            print(json.dumps(unavailable(message)))
             return 0
-        if exc.code == 429:
-            write_epoch(RETRY_NAME, now)
-            message = "HTTP 429: Anthropic usage endpoint rate limited; backing off"
-        else:
-            message = f"HTTP {exc.code} from Anthropic usage endpoint"
-        if cache is not None and now - cache["at"] <= STALE_TTL:
-            print(json.dumps(render(cache, now, stale=True, error=message), ensure_ascii=False))
+        except Exception as exc:
+            message = f"fetch failed: {exc}"[:200]
+            debug(message)
+            if cache is not None and now - cache["at"] <= STALE_TTL:
+                print(json.dumps(render(cache, now, stale=True, error=message), ensure_ascii=False))
+                return 0
+            print(json.dumps(unavailable(message)))
             return 0
-        print(json.dumps(unavailable(message)))
-        return 0
-    except Exception as exc:
-        message = f"fetch failed: {exc}"[:200]
-        debug(message)
-        if cache is not None and now - cache["at"] <= STALE_TTL:
-            print(json.dumps(render(cache, now, stale=True, error=message), ensure_ascii=False))
-            return 0
-        print(json.dumps(unavailable(message)))
-        return 0
 
     clear_epoch(RETRY_NAME)
+    clear_epoch(AUTH_RETRY_NAME)
     save_cache(data, now)
     print(json.dumps(render(data, now), ensure_ascii=False))
     return 0
