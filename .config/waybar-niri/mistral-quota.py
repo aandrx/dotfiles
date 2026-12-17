@@ -5,9 +5,9 @@ Reads Mistral's billing endpoint with the Mistral API key stored by pi:
 
     GET https://api.mistral.ai/v1/billing/budget
 
-The response contains `vibe_budget` and `api_budget` with a usage percentage,
-initial budget, currency and reset timestamp. This avoids the browser session
-entirely; the admin subscription page is no longer used.
+The response contains `vibe_budget` and `api_budget` with usage percentages,
+initial budgets, currencies and reset timestamps. Both monthly budgets are shown.
+The admin subscription page is not used.
 
 Self-contained add-on. To uninstall:
   1. delete this file, mistral-quota-click.sh, mistral-quota.css
@@ -231,6 +231,11 @@ def view() -> str:
     return read_text(cache_dir() / VIEW_NAME) or "compact"
 
 
+def footer() -> str:
+    action = "collapse" if view() == "expanded" else "expand"
+    return f"<tt>LC {action} - RC refresh - MC console</tt>"
+
+
 def percent_text(entry: dict) -> str:
     if entry["percent"] >= 100:
         return "MAX"
@@ -275,6 +280,8 @@ def reset_text(entry: dict, now: float) -> str:
 
 def state_class(data: dict) -> str:
     entries = [e for e in (data.get("vibe"), data.get("api")) if e]
+    if not entries:
+        return "unavailable"
     if any(e["percent"] >= 100 for e in entries):
         return "max"
     worst = max(e["percent"] for e in entries)
@@ -294,8 +301,9 @@ def render(
 ) -> dict:
     vibe = data.get("vibe")
     api = data.get("api")
-    primary_key = "vibe" if vibe else "api"
-    primary = data[primary_key]
+    primary = vibe or api
+    if not primary:
+        return unavailable("Vibe and API budgets missing from the billing response")
 
     if view() == "expanded":
         parts = []
@@ -333,7 +341,9 @@ def render(
         lines.append("<tt>API budget not provisioned on this account</tt>")
 
     lines.append("")
-    caps = ["Vibe $150"] if vibe else []
+    caps = []
+    if vibe:
+        caps.append(f"Vibe ${vibe['total']:g}")
     if api:
         caps.append(f"API ${api['total']:g}")
     if caps:
@@ -342,7 +352,7 @@ def render(
         lines.append("<tt>Last good data shown - refresh failed</tt>")
     if error:
         lines.append(f"<tt>{html.escape(error)}</tt>")
-    lines.append("<tt>LC expand - RC refresh - MC console</tt>")
+    lines.append(footer())
 
     return {
         "text": text,

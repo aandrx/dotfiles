@@ -3,15 +3,19 @@
 @define-color codex_crit #ffb4ab;
 
 #custom-codex-quota {
-  margin: 0;
-  padding: 0 6px;
-  color: @primary;
+  padding: 0 1px;
+  margin: 0 3px;
 }
-#custom-codex-quota.warn { color: @codex_warn; }
-#custom-codex-quota.crit { color: @codex_crit; }
+
+#custom-codex-quota.ok          { color: @primary; }
+#custom-codex-quota.warn        { color: @codex_warn; }
+#custom-codex-quota.crit,
+#custom-codex-quota.max         { color: @codex_crit; }
+#custom-codex-quota.stale,
 #custom-codex-quota.unavailable { color: @outline; }
+
 #custom-codex-quota:hover {
-  background-color: transparent;
+  background: transparent;
   background-image: none;
   border-color: transparent;
   box-shadow: none;
